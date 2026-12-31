@@ -49,3 +49,6 @@ app.*.map.json
 
 .vscode
 .zed
+
+# FVM Version Cache
+.fvm/

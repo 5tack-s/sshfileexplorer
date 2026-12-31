@@ -1,11 +1,8 @@
 import 'dart:convert';
-import 'dart:isolate';
-import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:logger/logger.dart';
 import 'package:sshfileexplorer/model/file.dart';
-import 'package:flutter/material.dart';
 
 import 'prober_service.dart';
 

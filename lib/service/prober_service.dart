@@ -3,9 +3,8 @@ import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:cryptography/cryptography.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:logger/logger.dart';
-import 'package:openssh_ed25519/openssh_ed25519.dart';
 import 'package:awesome_notifications/awesome_notifications.dart';
 
 import '../repository/prober_repository.dart';
@@ -46,6 +45,40 @@ class ProberService {
     _setOpen(false);
     client?.close();
     await AwesomeNotifications().cancel(statusNotificationId);
+  }
+
+  Future<List<SSHKeyPair>> _onEncryptedKey(String key) async {
+    final context = navigatorKey.currentContext;
+    if (context == null) return List.empty();
+    final tc = TextEditingController();
+    final result =
+        await showDialog<List<SSHKeyPair>>(
+          context: context,
+          builder: (context) => SimpleDialog(
+            title: const Text("Encrypted key."),
+            children: [
+              Column(
+                children: [
+                  TextFormField(
+                    controller: tc,
+                    decoration: InputDecoration(label: const Text("Password")),
+                  ),
+
+                  ElevatedButton(
+                    onPressed: () {
+                      var password = tc.text;
+                      var decrypt = SSHKeyPair.fromPem(key, password);
+                      Navigator.pop(context, decrypt);
+                    },
+                    child: const Text("Ok"),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ) ??
+        List.empty();
+    return result;
   }
 
   Future<bool> _onUnknownKey(String type, String key) async {
@@ -129,19 +162,27 @@ class ProberService {
   }
 
   String formatFingerprint(Uint8List fp) {
-    final b = base64.encode(fp).replaceAll('=', '');
-    return 'SHA256:$b';
+    return utf8.decode(fp);
   }
 
   Future<bool> connectKey(String username, String host, [int port = 22]) async {
-    final ed25519file = await _proberRepository.getPrivateKeyFile();
+    final privateKey = await (await _proberRepository.getPrivateKeyFile())
+        .readAsString();
+    List<SSHKeyPair> pk;
+
+    if (SSHKeyPair.isEncryptedPem(privateKey)) {
+      pk = await _onEncryptedKey(privateKey);
+    } else {
+      pk = SSHKeyPair.fromPem(privateKey);
+    }
+
     try {
       await disconnect();
 
       var client = SSHClient(
         await SSHSocket.connect(host, port),
         username: username,
-        identities: [...SSHKeyPair.fromPem(await ed25519file.readAsString())],
+        identities: [...pk],
         onVerifyHostKey: (String type, Uint8List fingerprint) async {
           final expectedFingerprint = await _proberRepository
               .getKnownHostFingerprint(host, type);
@@ -182,31 +223,34 @@ class ProberService {
     }
   }
 
-  Future<void> generateKeypair() async {
+  Future<void> generateKeypair({String? password, String? comment}) async {
     final keyPair = await ed25519.newKeyPair();
     final privateBytes = await keyPair.extractPrivateKeyBytes();
-    final publicKey = await keyPair.extractPublicKey();
-    final publicBytes = publicKey.bytes;
+    final publicKeyBytes = (await keyPair.extractPublicKey()).bytes;
 
-    final privatePem = encodeEd25519Private(
-      privateBytes: privateBytes,
-      publicBytes: publicBytes,
-    );
+    final publicKey = Uint8List.fromList(publicKeyBytes);
+    final privateKey = Uint8List.fromList([...privateBytes, ...publicKeyBytes]);
 
-    final publicOpenSsh = encodeEd25519Public(publicBytes);
+    final kp = OpenSSHEd25519KeyPair(publicKey, privateKey, comment ?? '');
+    final pem = kp.toPem(passphrase: password);
+    final publicPem = [
+      'ssh-ed25519',
+      base64Encode(kp.toPublicKey().encode()),
+      if (comment != null && comment.isNotEmpty) comment,
+    ].join(' ');
 
-    await _proberRepository.writePem("id_ed25519", privatePem);
-    await _proberRepository.writePem("id_ed25519.pub", publicOpenSsh);
+    await _proberRepository.writePem("id_ed25519", pem);
+    await _proberRepository.writePem("id_ed25519.pub", publicPem);
   }
 
-  Future<String?> getPublicKey() async {
-    return await _proberRepository.getPublicKey();
+  Future<String?> getPublicKey(String name) async {
+    return await _proberRepository.getPublicKey(name);
   }
 
   ({String ip, int port, String username})? getUser() {
-    var _u = user;
-    if (_u == null) return null;
+    var u = user;
+    if (u == null) return null;
 
-    return _u;
+    return u;
   }
 }

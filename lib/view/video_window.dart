@@ -1,8 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:go_router/go_router.dart';
-import 'package:sshfileexplorer/repository/own_repository.dart';
+//import 'package:sshfileexplorer/repository/own_repository.dart';
 
 import '../model/file.dart';
 
@@ -38,7 +38,7 @@ class _VideoWindow extends State<VideoWindow> {
   }
 
   void _disposeAsync() async {
-    await OwnRepository.delete(video);
+    //await OwnRepository.delete(video);
   }
 
   @override

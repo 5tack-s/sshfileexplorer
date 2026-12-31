@@ -1,12 +1,9 @@
-import 'dart:typed_data';
-
 import 'package:dartssh2/dartssh2.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:logger/logger.dart';
 import 'package:sshfileexplorer/controller/prober_controller.dart';
 import 'package:sshfileexplorer/controller/sftp_controller.dart';
-import 'package:path/path.dart' as p;
 import 'package:sshfileexplorer/model/file.dart';
 
 class Explorer extends StatefulWidget {
@@ -151,10 +148,10 @@ class _Explorer extends State<Explorer> {
       );
     }
 
-    final _cd = await sftp.getCurrentPath();
+    final cd = await sftp.getCurrentPath();
 
     setState(() {
-      currentDir = _cd;
+      currentDir = cd;
       fileNames = tiles;
     });
   }

@@ -1,8 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:fluttertoast/fluttertoast.dart';
 import 'package:go_router/go_router.dart';
-import 'package:path/path.dart';
 
 import '../controller/prober_controller.dart';
 
@@ -11,15 +9,15 @@ class Menu extends StatefulWidget {
   final ProberController pc;
 
   @override
-  State<Menu> createState() => _Menu(pc);
+  State<Menu> createState() => _Menu();
 }
 
 // ignore: constant_identifier_names
 enum _AuthMethod { PUBKEY, PASSWORD }
 
 class _Menu extends State<Menu> {
-  ProberController pc;
-  _Menu(ProberController pc) : pc = pc;
+  ProberController get pc => widget.pc;
+  //_Menu(this.pc);
 
   _AuthMethod currentAuthMethod = _AuthMethod.PUBKEY;
   final TextEditingController username = TextEditingController();
@@ -37,7 +35,7 @@ class _Menu extends State<Menu> {
   }
 
   Future<void> _loadKey() async {
-    var key = await pc.getPublicKey();
+    var key = await pc.getPublicKey("id_ed25519.pub");
     setState(() {
       _publicKey = key;
     });
@@ -209,7 +207,7 @@ class _Menu extends State<Menu> {
 
                 if (confirmed) {
                   await pc.generateKeyPair();
-                  final key = await pc.getPublicKey();
+                  final key = await pc.getPublicKey("id_ed25519.pub");
                   setState(() {
                     _publicKey = key;
                   });

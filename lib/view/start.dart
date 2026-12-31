@@ -1,11 +1,10 @@
-import 'dart:typed_data';
-
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sshfileexplorer/controller/sftp_controller.dart';
 import 'package:sshfileexplorer/model/file.dart';
 import 'package:sshfileexplorer/view/explorer.dart';
 import 'package:sshfileexplorer/view/image_window.dart';
+import 'package:sshfileexplorer/view/keys_manager.dart';
 import 'package:sshfileexplorer/view/navigator_key.dart';
 import 'package:sshfileexplorer/view/text_window.dart';
 import 'package:sshfileexplorer/view/video_window.dart';
@@ -21,7 +20,7 @@ class Start extends StatelessWidget {
         GoRoute(
           path: '/',
           builder: (BuildContext context, GoRouterState state) {
-            return Menu(pc: pc);
+            return KeysManager(pc: pc);
           },
         ),
         GoRoute(

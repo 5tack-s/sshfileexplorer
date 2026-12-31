@@ -3,10 +3,7 @@ import '../model/file.dart' as F;
 import 'dart:io';
 
 class OwnRepository {
-  static Future<void> delete(F.File file) async {
-    var deletee = File(file.path);
-    if (await deletee.exists()) {
-      await deletee.delete();
-    }
+  Future<void> delete(File file) async {
+    await file.delete();
   }
 }

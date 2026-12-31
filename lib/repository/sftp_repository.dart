@@ -1,10 +1,9 @@
 import "dart:io";
-import "dart:isolate";
 
 import "package:dartssh2/dartssh2.dart";
 import "package:path/path.dart" as p;
 import "package:path_provider/path_provider.dart";
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class SftpRepository {
   final _trackedFiles = [];
@@ -12,7 +11,7 @@ class SftpRepository {
 
   void trackDownload(int progress) {
     downloadProgress.value = progress;
-    print(downloadProgress.value);
+    //print(downloadProgress.value);
   }
 
   Future<String> downloadToTemp(SftpClient sftp, String remote) async {

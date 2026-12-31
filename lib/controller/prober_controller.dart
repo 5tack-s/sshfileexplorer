@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../service/prober_service.dart';
 
@@ -38,8 +38,8 @@ class ProberController extends ChangeNotifier {
     await ps.generateKeypair();
   }
 
-  Future<String?> getPublicKey() async {
-    return await ps.getPublicKey();
+  Future<String?> getPublicKey(String name) async {
+    return await ps.getPublicKey(name);
   }
 
   @override

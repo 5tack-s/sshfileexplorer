@@ -31,11 +31,32 @@ class ProberRepository {
     }
   }
 
-  Future<String?> getPublicKey() async {
+  Future<List<File>> getPublicKeys() async {
+    final List<File> toBeIncluded = [];
+    try {
+      final sshdir = await _sshDir();
+      final files = sshdir.list(recursive: true, followLinks: false);
+
+      await for (final file in files) {
+        if (file is File) {
+          if (file.path.contains('.pub')) {
+            toBeIncluded.add(file);
+          }
+        }
+      }
+    } catch (e) {
+      logger.e(e);
+      return [];
+    }
+
+    return toBeIncluded;
+  }
+
+  Future<String?> getPublicKey(String name) async {
     try {
       final sshdir = await _sshDir();
 
-      final pub = File('${sshdir.path}/id_ed25519.pub');
+      final pub = File('${sshdir.path}/$name');
       if (!await pub.exists()) {
         return null;
       }
@@ -60,7 +81,7 @@ class ProberRepository {
   Future<void> createKnownHosts() async {
     final sshdir = await _sshDir();
     final knownhostsPath = File('${sshdir.path}/known_hosts');
-    if (await knownhostsPath.exists()) return;
+    if (!await knownhostsPath.exists()) await knownhostsPath.create();
   }
 
   Future<void> writeKnownHost(
