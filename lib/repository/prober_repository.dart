@@ -1,10 +1,42 @@
 import "dart:io";
 
 import "package:path_provider/path_provider.dart";
-import "package:logger/logger.dart";
+import 'dart:convert';
+import 'secure_storage.dart';
 
 class ProberRepository {
-  final logger = Logger(printer: PrettyPrinter());
+  static const storage = appSecureStorage;
+  static const prefix = 'ssh_pair_';
+
+  Future<void> save(String name, String private, String public) async {
+    if (!RegExp(r'^[a-zA-Z0-9_-]{1,48}$').hasMatch(name)) {
+      throw const FormatException();
+    }
+    final key = '$prefix$name';
+    final value = jsonEncode([private, public]);
+    final old = await storage.read(key: key);
+    if (old != null && old != value) throw StateError('Duplicate key');
+    await storage.write(key: key, value: value);
+    if (await storage.read(key: key) != value) throw StateError('Storage error');
+  }
+
+  Future<List<String>> names() async {
+    final dir = await _sshDir();
+    final legacy = File('${dir.path}/id_ed25519');
+    final pub = File('${legacy.path}.pub');
+    if (await legacy.exists()) {
+      await save('id_ed25519', await legacy.readAsString(), await pub.readAsString());
+      await legacy.delete();
+    }
+    return (await storage.readAll()).keys.where((k) => k.startsWith(prefix))
+        .map((k) => k.substring(prefix.length)).toList()..sort();
+  }
+
+  Future<String> part(String name, int index) async {
+    final value = await storage.read(key: '$prefix$name');
+    return (jsonDecode(value!) as List)[index] as String;
+  }
+
 
   Future<Directory> _sshDir() async {
     final dir = await getApplicationDocumentsDirectory();
@@ -13,75 +45,6 @@ class ProberRepository {
       await sshdir.create(recursive: true);
     }
     return sshdir;
-  }
-
-  //storing ssh authentication keys
-  Future<void> writePem(String path, String content) async {
-    try {
-      final sshdir = await _sshDir();
-
-      if (!await sshdir.exists()) {
-        await sshdir.create(recursive: false);
-      }
-
-      await File('${sshdir.path}/$path').writeAsString(content);
-    } catch (e) {
-      logger.e(e);
-      throw FileSystemException;
-    }
-  }
-
-  Future<List<File>> getPublicKeys() async {
-    final List<File> toBeIncluded = [];
-    try {
-      final sshdir = await _sshDir();
-      final files = sshdir.list(recursive: true, followLinks: false);
-
-      await for (final file in files) {
-        if (file is File) {
-          if (file.path.contains('.pub')) {
-            toBeIncluded.add(file);
-          }
-        }
-      }
-    } catch (e) {
-      logger.e(e);
-      return [];
-    }
-
-    return toBeIncluded;
-  }
-
-  Future<String?> getPublicKey(String name) async {
-    try {
-      final sshdir = await _sshDir();
-
-      final pub = File('${sshdir.path}/$name');
-      if (!await pub.exists()) {
-        return null;
-      }
-
-      return await pub.readAsString();
-    } catch (e) {
-      logger.e(e);
-      return null;
-    }
-  }
-
-  Future<File> getPrivateKeyFile() async {
-    final sshdir = await _sshDir();
-    final ed25519Path = File('${sshdir.path}/id_ed25519');
-    if (!await ed25519Path.exists()) {
-      throw FileSystemException;
-    }
-
-    return ed25519Path;
-  }
-
-  Future<void> createKnownHosts() async {
-    final sshdir = await _sshDir();
-    final knownhostsPath = File('${sshdir.path}/known_hosts');
-    if (!await knownhostsPath.exists()) await knownhostsPath.create();
   }
 
   Future<void> writeKnownHost(

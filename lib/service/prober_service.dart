@@ -1,39 +1,70 @@
+import 'dart:io';
+
+import '../strings.dart';
+import 'ssh_worker.dart';
+
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:cryptography/cryptography.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:logger/logger.dart';
+import "package:flutter/material.dart";
 import 'package:awesome_notifications/awesome_notifications.dart';
 
 import '../repository/prober_repository.dart';
 import '../view/navigator_key.dart';
 
 class ProberService {
-  final int statusNotificationId = 0;
-  SSHClient? session;
+  // keep in sync with MainActivity.SSH_NOTIFICATION_ID.
+  static const statusNotificationId = 42;
+  SshWorker? session;
   ({String ip, int port, String username})? user;
   final Ed25519 ed25519 = Ed25519();
   final ValueNotifier<bool> isOpenNotifier = ValueNotifier(false);
-  Logger logger = Logger();
-  final ProberRepository _proberRepository = ProberRepository();
+  final ProberRepository keys = ProberRepository();
   void _setOpen(bool value) {
     isOpenNotifier.value = value;
   }
 
-  void _watchConnection(SSHClient client) {
-    client.done.then((_) {
-      if (identical(session, client)) {
-        session = null;
+  void _watchConnection(SshWorker client) {
+    void ended() {
+      if (identical(session, client)) disconnect();
+    }
 
-        _setOpen(false);
+    client.done.then((_) => ended(), onError: (Object _) => ended());
+  }
+
+  Future<void> _notify(SshWorker? client) async {
+    try {
+      final api = AwesomeNotifications();
+      if (client == null) {
+        await api.cancel(statusNotificationId);
+        return;
       }
-    });
+      if ((Platform.isAndroid || Platform.isIOS) &&
+          !await api.isNotificationAllowed() &&
+          !await api.requestPermissionToSendNotifications())
+        return;
+      final context = navigatorKey.currentContext;
+      if (context == null || session != client) return;
+      await api.createNotification(
+        content: NotificationContent(
+          id: statusNotificationId,
+          channelKey: 'ssh_channel',
+          title: context.tr('SSH connected', 'SSH conectado'),
+          body: user?.ip,
+          locked: true,
+          autoDismissible: false,
+        ),
+      );
+      if (session == null) await api.cancel(statusNotificationId);
+    } catch (_) {
+      debugPrint('Notification unavailable');
+    }
   }
 
   void dispose() {
-    session?.close();
+    disconnect();
     isOpenNotifier.dispose();
   }
 
@@ -44,40 +75,26 @@ class ProberService {
 
     _setOpen(false);
     client?.close();
-    await AwesomeNotifications().cancel(statusNotificationId);
+    if (client != null) await _notify(null);
   }
 
-  Future<List<SSHKeyPair>> _onEncryptedKey(String key) async {
+  Future<String?> _passphrase() async {
     final context = navigatorKey.currentContext;
-    if (context == null) return List.empty();
-    final tc = TextEditingController();
-    final result =
-        await showDialog<List<SSHKeyPair>>(
-          context: context,
-          builder: (context) => SimpleDialog(
-            title: const Text("Encrypted key."),
-            children: [
-              Column(
-                children: [
-                  TextFormField(
-                    controller: tc,
-                    decoration: InputDecoration(label: const Text("Password")),
-                  ),
-
-                  ElevatedButton(
-                    onPressed: () {
-                      var password = tc.text;
-                      var decrypt = SSHKeyPair.fromPem(key, password);
-                      Navigator.pop(context, decrypt);
-                    },
-                    child: const Text("Ok"),
-                  ),
-                ],
-              ),
-            ],
+    if (context == null) return null;
+    String password = '';
+    final result = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(c.tr('Key passphrase', 'Senha da chave')),
+        content: TextField(obscureText: true, onChanged: (v) => password = v),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, password),
+            child: const Text('OK'),
           ),
-        ) ??
-        List.empty();
+        ],
+      ),
+    );
     return result;
   }
 
@@ -89,16 +106,18 @@ class ProberService {
         await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
-            title: const Text("Unknown Host Key!"),
-            content: Text("Host's $type key is $key. Accept?"),
+            title: Text(
+              context.tr("Unknown host key", "Chave de servidor desconhecida"),
+            ),
+            content: SelectableText("$type — $key"),
             actions: [
               TextButton(
-                child: Text("No"),
+                child: Text(context.tr("Reject", "Recusar")),
                 onPressed: () => Navigator.pop(context, false),
               ),
 
               TextButton(
-                child: Text("Yes"),
+                child: Text(context.tr("Trust", "Confiar")),
                 onPressed: () => Navigator.pop(context, true),
               ),
             ],
@@ -114,116 +133,68 @@ class ProberService {
     String username,
     String host, [
     int port = 22,
-  ]) async {
+  ]) => _connect(username, host, port, password: password);
+
+  Future<bool> connectKey(
+    String username,
+    String host,
+    int port,
+    String name,
+  ) => _connect(username, host, port, name: name);
+
+  Future<bool> _connect(
+    String username,
+    String host,
+    int port, {
+    String? password,
+    String? name,
+  }) async {
     try {
       await disconnect();
-
-      var client = SSHClient(
-        await SSHSocket.connect(host, port),
+      final pem = name == null ? null : await keys.part(name, 0);
+      String? phrase;
+      if (pem != null && SSHKeyPair.isEncryptedPem(pem)) {
+        phrase = await _passphrase();
+        if (phrase == null) return false;
+      }
+      final endpoint = port == 22 ? host : '[$host]:$port';
+      final client = await SshWorker.connect(
+        host: host,
+        port: port,
         username: username,
-        onPasswordRequest: () => password,
-        onVerifyHostKey: (String type, Uint8List fingerprint) async {
-          final expectedFingerprint = await _proberRepository
-              .getKnownHostFingerprint(host, type);
+        password: password,
+        pem: pem,
+        passphrase: phrase,
+        verify: (type, fingerprint) async {
+          final known = await keys.getKnownHostFingerprint(endpoint, type);
           final fp = formatFingerprint(fingerprint);
-          if (expectedFingerprint == null) {
-            final trusted = await _onUnknownKey(type, fp);
-            if (trusted) {
-              await _proberRepository.writeKnownHost(host, type, fp);
-            }
-            return trusted;
-          }
-          return expectedFingerprint == fp;
+          if (known != null) return known == fp;
+          if (!await _onUnknownKey('$endpoint $type', fp)) return false;
+          await keys.writeKnownHost(endpoint, type, fp);
+          return true;
         },
       );
-
-      await client.authenticated;
-
       user = (ip: host, port: port, username: username);
-
       session = client;
       _setOpen(true);
       _watchConnection(client);
-      await AwesomeNotifications().createNotification(
-        content: NotificationContent(
-          id: statusNotificationId,
-          channelKey: 'channelKey',
-          title: 'Client is connected to $host',
-          body: null,
-          locked: true,
-          autoDismissible: false,
-        ),
-      );
+      _notify(client);
       return true;
-    } catch (e) {
-      logger.e(e);
+    } catch (_) {
       return false;
     }
   }
 
   String formatFingerprint(Uint8List fp) {
-    return utf8.decode(fp);
+    final text = utf8.decode(fp, allowMalformed: true);
+    return RegExp(r'^[!-~]+$').hasMatch(text) ? text : base64Encode(fp);
   }
 
-  Future<bool> connectKey(String username, String host, [int port = 22]) async {
-    final privateKey = await (await _proberRepository.getPrivateKeyFile())
-        .readAsString();
-    List<SSHKeyPair> pk;
-
-    if (SSHKeyPair.isEncryptedPem(privateKey)) {
-      pk = await _onEncryptedKey(privateKey);
-    } else {
-      pk = SSHKeyPair.fromPem(privateKey);
-    }
-
-    try {
-      await disconnect();
-
-      var client = SSHClient(
-        await SSHSocket.connect(host, port),
-        username: username,
-        identities: [...pk],
-        onVerifyHostKey: (String type, Uint8List fingerprint) async {
-          final expectedFingerprint = await _proberRepository
-              .getKnownHostFingerprint(host, type);
-          final fp = formatFingerprint(fingerprint);
-          if (expectedFingerprint == null) {
-            final trusted = await _onUnknownKey(type, fp);
-            if (trusted) {
-              await _proberRepository.writeKnownHost(host, type, fp);
-            }
-            return trusted;
-          }
-          return expectedFingerprint == fp;
-        },
-      );
-
-      await client.authenticated;
-
-      user = (ip: host, port: port, username: username);
-      session = client;
-      _setOpen(true);
-      _watchConnection(client);
-
-      await AwesomeNotifications().createNotification(
-        content: NotificationContent(
-          id: statusNotificationId,
-          channelKey: 'channelKey',
-          title: 'Client is connected to $host',
-          body: null,
-          locked: true,
-          autoDismissible: false,
-        ),
-      );
-
-      return true;
-    } catch (e) {
-      logger.e(e);
-      return false;
-    }
-  }
-
-  Future<void> generateKeypair({String? password, String? comment}) async {
+  Future<void> generateKeypair(
+    String name, {
+    String? password,
+    String? comment,
+  }) async {
     final keyPair = await ed25519.newKeyPair();
     final privateBytes = await keyPair.extractPrivateKeyBytes();
     final publicKeyBytes = (await keyPair.extractPublicKey()).bytes;
@@ -239,18 +210,6 @@ class ProberService {
       if (comment != null && comment.isNotEmpty) comment,
     ].join(' ');
 
-    await _proberRepository.writePem("id_ed25519", pem);
-    await _proberRepository.writePem("id_ed25519.pub", publicPem);
-  }
-
-  Future<String?> getPublicKey(String name) async {
-    return await _proberRepository.getPublicKey(name);
-  }
-
-  ({String ip, int port, String username})? getUser() {
-    var u = user;
-    if (u == null) return null;
-
-    return u;
+    await keys.save(name, pem, publicPem);
   }
 }

@@ -1,40 +1,74 @@
-import 'package:material_ui/material_ui.dart';
-import 'package:sshfileexplorer/controller/prober_controller.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../controller/prober_controller.dart';
+import '../strings.dart';
 
 class KeysManager extends StatefulWidget {
+  const KeysManager(this.pc, this.selected, {super.key});
   final ProberController pc;
-  const KeysManager({super.key, required this.pc});
+  final String? selected;
 
   @override
-  State<StatefulWidget> createState() => _KeysManager();
+  State<KeysManager> createState() => _KeysManager();
 }
 
 class _KeysManager extends State<KeysManager> {
-  ProberController get pc => widget.pc;
-  List<ListTile> getKeys() {
-    List<ListTile> list = [];
-    return list;
+  final name = TextEditingController();
+  List<String> names = [];
+  bool busy = true;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load({bool generate = false, String? copy}) async {
+    setState(() => busy = true);
+    try {
+      final ps = widget.pc.ps;
+      if (generate) {
+        await ps.generateKeypair(name.text.trim());
+        name.clear();
+      }
+      if (copy != null) {
+        await Clipboard.setData(ClipboardData(text: await ps.keys.part(copy, 1)));
+      }
+      names = await ps.keys.names();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.tr(
+          'Check secure storage and choose a unique name (letters, digits, _ or -).',
+          'Verifique o armazenamento seguro e escolha um nome único (letras, números, _ ou -).'))));
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        title: Text("Key Manager"),
-      ),
-      body: Stack(
-        children: [
-          Column(children: [ListTile(title: const Text("keynes"))]),
-          Align(
-            alignment: Alignment.bottomRight,
-            child: Padding(
-              padding: EdgeInsetsGeometry.all(5),
-              child: const ElevatedButton(onPressed: null, child: Text("+")),
-            ),
-          ),
-        ],
-      ),
-    );
+  void dispose() {
+    name.dispose();
+    super.dispose();
   }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(context.tr('Select key pair', 'Selecionar par de chaves'))),
+    body: ListView(padding: const EdgeInsets.all(20), children: [
+      TextField(controller: name, enabled: !busy, maxLength: 48,
+        decoration: InputDecoration(labelText: context.tr('New key name', 'Nome da nova chave'))),
+      FilledButton(onPressed: busy ? null : () => load(generate: true),
+        child: Text(context.tr('Generate Ed25519 pair', 'Gerar par Ed25519'))),
+      if (busy) const LinearProgressIndicator(),
+      for (final key in names)
+        ListTile(title: Text(key), selected: key == widget.selected,
+          leading: const Icon(Icons.key),
+          onTap: busy ? null : () => Navigator.pop(context, key),
+          trailing: IconButton(icon: const Icon(Icons.copy),
+            tooltip: context.tr('Copy public key', 'Copiar chave pública'),
+            onPressed: busy ? null : () => load(copy: key))),
+    ]),
+  );
 }
