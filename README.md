@@ -1,5 +1,7 @@
 # SSH File Explorer
 
+<img src="examples/sshshowcase.png"/>
+
 A small Flutter project for browsing files over SFTP. You can look through
 photos and videos on a remote machine, edit text files, and open a shell without
 leaving the app.
